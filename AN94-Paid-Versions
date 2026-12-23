@@ -2024,7 +2024,7 @@ end
 
 tabs.boss.Winter.resolveBossId = function(model)
 	if not model then return nil end
-	local rawId = model:GetAttribute("BossId") or model:GetAttribute("BossName") or model.Name
+	local rawId = model:GetAttribute("BossId") or model.Name
 	if tabs.boss.Winter.Data.Bosses[rawId] then
 		return rawId
 	end
@@ -2044,7 +2044,6 @@ tabs.boss.Winter.resolveBossId = function(model)
 end
 
 tabs.boss.Winter.getBossDisplayName = function(model)
-	if not model then return "None" end
 	local bossId = tabs.boss.Winter.resolveBossId(model)
 	if bossId and tabs.boss.Winter.Data.Bosses[bossId] then
 		return tabs.boss.Winter.Data.Bosses[bossId]
@@ -2052,131 +2051,22 @@ tabs.boss.Winter.getBossDisplayName = function(model)
 	return tostring(model:GetAttribute("BossId") or model.Name)
 end
 
-local function readNumericValueObject(model, names)
-	if not model then return nil end
-	for _, obj in ipairs(model:GetDescendants()) do
-		if obj:IsA("NumberValue") or obj:IsA("IntValue") then
-			local lowerName = string.lower(obj.Name)
-			for _, targetName in ipairs(names) do
-				if lowerName == string.lower(targetName) then
-					local num = tonumber(obj.Value)
-					if num then
-						return num
-					end
-				end
-			end
-		end
-	end
-	return nil
-end
-
 tabs.boss.Winter.getBossHealth = function(health, model)
 	local target = typeof(health) == "Instance" and health or model
 	if not target then return 0 end
-
 	local attrHealth = tonumber(target:GetAttribute("Health"))
-		or tonumber(target:GetAttribute("HP"))
-		or tonumber(target:GetAttribute("CurrentHealth"))
-	if attrHealth ~= nil then
-		return math.max(0, attrHealth)
-	end
-
+	if attrHealth then return attrHealth end
 	local hum = target:FindFirstChildOfClass("Humanoid")
-	if hum then
-		return math.max(0, tonumber(hum.Health) or 0)
-	end
-
-	local valObj = readNumericValueObject(target, {"Health", "HP", "CurrentHealth", "BossHealth"})
-	if valObj ~= nil then
-		return math.max(0, valObj)
-	end
-
-	return 0
+	return hum and hum.Health or 0
 end
 
 tabs.boss.Winter.getBossMaxHealth = function(maxHealth, model)
 	local target = typeof(maxHealth) == "Instance" and maxHealth or model
 	if not target then return 0 end
-
 	local attrMax = tonumber(target:GetAttribute("MaxHealth"))
-		or tonumber(target:GetAttribute("MaxHP"))
-	if attrMax ~= nil then
-		return math.max(0, attrMax)
-	end
-
+	if attrMax then return attrMax end
 	local hum = target:FindFirstChildOfClass("Humanoid")
-	if hum then
-		return math.max(0, tonumber(hum.MaxHealth) or 0)
-	end
-
-	local valObj = readNumericValueObject(target, {"MaxHealth", "MaxHP", "BossMaxHealth"})
-	if valObj ~= nil then
-		return math.max(0, valObj)
-	end
-
-	return 0
-end
-
-tabs.boss.Winter.isBossAlive = function(model)
-	if not model or typeof(model) ~= "Instance" then return false end
-	if not model:IsA("Model") or not model.Parent or not model:IsDescendantOf(workspace) then
-		return false
-	end
-
-	local isDeadAttr = model:GetAttribute("IsDead") or model:GetAttribute("Dead")
-	if isDeadAttr == true then
-		return false
-	end
-
-	local hum = model:FindFirstChildOfClass("Humanoid")
-	if hum then
-		if hum.Health <= 0 or hum:GetState() == Enum.HumanoidStateType.Dead then
-			return false
-		end
-	end
-
-	local hp = tabs.boss.Winter.getBossHealth(nil, model)
-	return hp > 0
-end
-
-tabs.boss.Winter.getBossHitbox = function(model)
-	if not model then return nil end
-
-	local preferredNames = {
-		"BossDamageHitbox",
-		"DamageHitbox",
-		"Hitbox",
-		"HumanoidRootPart",
-		"RootPart",
-		"Torso",
-		"UpperTorso"
-	}
-
-	for _, name in ipairs(preferredNames) do
-		local found = model:FindFirstChild(name, true)
-		if found and found:IsA("BasePart") then
-			return found
-		end
-	end
-
-	if model.PrimaryPart and model.PrimaryPart:IsA("BasePart") then
-		return model.PrimaryPart
-	end
-
-	local largestPart = nil
-	local largestVolume = -1
-	for _, desc in ipairs(model:GetDescendants()) do
-		if desc:IsA("BasePart") then
-			local sz = desc.Size
-			local vol = sz.X * sz.Y * sz.Z
-			if vol > largestVolume then
-				largestVolume = vol
-				largestPart = desc
-			end
-		end
-	end
-
-	return largestPart
+	return hum and hum.MaxHealth or 0
 end
 
 tabs.boss.Winter.SelectedBossesLabel = tabs.boss:AddLabel("Targeted Bosses: All")
@@ -2215,6 +2105,26 @@ tabs.boss.Winter.shouldFarmBoss = function(model)
 	return bossId ~= nil and tabs.boss.Winter.Data.SelectedBosses[bossId] == true
 end
 
+tabs.boss.Winter.getBossHitbox = function(model)
+	if not model then return nil end
+	local hitbox = model:FindFirstChild("BossDamageHitbox", true)
+		or model.PrimaryPart
+		or model:FindFirstChild("HumanoidRootPart")
+		or model:FindFirstChildWhichIsA("BasePart", true)
+	return (hitbox and hitbox:IsA("BasePart")) and hitbox or nil
+end
+
+-- Instant teleport helper para mabilis makarating sa boss o chest
+tabs.boss.Winter.teleportToCFrame = function(targetCFrame)
+	local character = lp.player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not root or not targetCFrame then return false end
+	root.CFrame = targetCFrame
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+	return true
+end
+
 tabs.boss.Winter.collectCandidateModels = function()
 	local seen = {}
 	local candidates = {}
@@ -2226,35 +2136,33 @@ tabs.boss.Winter.collectCandidateModels = function()
 		end
 	end
 
-	if services and services.collectionservice then
-		for _, bossId in ipairs(tabs.boss.Winter.Data.BossOrder) do
-			for _, tagged in ipairs(services.collectionservice:GetTagged(bossId)) do
-				addCandidate(tagged)
-			end
-		end
-
-		for _, tagged in ipairs(services.collectionservice:GetTagged("Boss")) do
-			if tabs.boss.Winter.isTargetBoss(tagged) then
-				addCandidate(tagged)
-			end
+	for _, bossId in ipairs(tabs.boss.Winter.Data.BossOrder) do
+		for _, tagged in ipairs(services.collectionservice:GetTagged(bossId)) do
+			addCandidate(tagged)
 		end
 	end
 
-	for _, child in ipairs(workspace:GetChildren()) do
-		if child:IsA("Model") then
-			if tabs.boss.Winter.isTargetBoss(child) then
-				addCandidate(child)
-			end
-		elseif child:IsA("Folder") then
-			local folderName = string.lower(child.Name)
-			if string.find(folderName, "boss", 1, true)
-				or string.find(folderName, "winter", 1, true)
-				or string.find(folderName, "event", 1, true)
-				or string.find(folderName, "enemy", 1, true)
-			then
-				for _, sub in ipairs(child:GetDescendants()) do
-					if sub:IsA("Model") and tabs.boss.Winter.isTargetBoss(sub) then
-						addCandidate(sub)
+	for _, tagged in ipairs(services.collectionservice:GetTagged("Boss")) do
+		if tabs.boss.Winter.isTargetBoss(tagged) then
+			addCandidate(tagged)
+		end
+	end
+
+	if #candidates == 0 then
+		for _, child in ipairs(workspace:GetChildren()) do
+			if child:IsA("Model") then
+				if tabs.boss.Winter.isTargetBoss(child) then
+					addCandidate(child)
+				end
+			elseif child:IsA("Folder") then
+				local folderName = string.lower(child.Name)
+				if string.find(folderName, "boss", 1, true)
+					or string.find(folderName, "winter", 1, true)
+					or string.find(folderName, "event", 1, true) then
+					for _, sub in ipairs(child:GetChildren()) do
+						if sub:IsA("Model") and tabs.boss.Winter.isTargetBoss(sub) then
+							addCandidate(sub)
+						end
 					end
 				end
 			end
@@ -2273,24 +2181,24 @@ tabs.boss.Winter.findActiveBoss = function(selectedOnly)
 	local candidates = tabs.boss.Winter.collectCandidateModels()
 
 	for _, candidate in ipairs(candidates) do
-		if tabs.boss.Winter.isBossAlive(candidate) and (not selectedOnly or tabs.boss.Winter.shouldFarmBoss(candidate)) then
+		if candidate:IsA("Model") and candidate:IsDescendantOf(workspace) then
 			local health = tabs.boss.Winter.getBossHealth(nil, candidate)
 			local maxHealth = tabs.boss.Winter.getBossMaxHealth(nil, candidate)
-			local candidateHitbox = tabs.boss.Winter.getBossHitbox(candidate)
-
-			if candidateHitbox and candidateHitbox:IsA("BasePart") then
-				if selectedOnly and candidate == tabs.boss.Winter.Data.Target then
-					return candidate, health, maxHealth, candidateHitbox
-				end
-				local distance = root and (root.Position - candidateHitbox.Position).Magnitude or 0
-				if not bestModel or distance < closestDistance then
-					bestModel, bestHealth, bestMaxHealth, bestHitbox, closestDistance =
-						candidate, health, maxHealth, candidateHitbox, distance
+			if health > 0 and (not selectedOnly or tabs.boss.Winter.shouldFarmBoss(candidate)) then
+				local candidateHitbox = tabs.boss.Winter.getBossHitbox(candidate)
+				if candidateHitbox then
+					if selectedOnly and candidate == tabs.boss.Winter.Data.Target then
+						return candidate, health, maxHealth, candidateHitbox
+					end
+					local distance = root and (root.Position - candidateHitbox.Position).Magnitude or 0
+					if not bestModel or distance < closestDistance then
+						bestModel, bestHealth, bestMaxHealth, bestHitbox, closestDistance =
+							candidate, health, maxHealth, candidateHitbox, distance
+					end
 				end
 			end
 		end
 	end
-
 	return bestModel, bestHealth, bestMaxHealth, bestHitbox
 end
 
@@ -2338,22 +2246,46 @@ tabs.boss.Winter.refreshChestPrompts = function(force)
 end
 
 local function isChestReady(entry)
+	if not entry or not entry.prompt or not entry.prompt.Parent then
+		return false
+	end
 	local searchRoot = entry.model or (entry.part and entry.part.Parent)
 	if searchRoot then
 		for _, gui in ipairs(searchRoot:GetDescendants()) do
 			if gui:IsA("TextLabel") and gui.Text then
 				local txt = string.lower(gui.Text)
-				if string.find(txt, "ready to open", 1, true) then
-					return true
+				if string.find(txt, "cooldown", 1, true) or string.find(txt, "claimed", 1, true) then
+					return false
 				end
-				local kills = string.match(txt, "your%s*kills%s*:%s*(%d+)")
-				if kills then
-					return tonumber(kills) > 0
+				if string.find(txt, "ready to open", 1, true) or string.find(txt, "claim", 1, true) then
+					return true
 				end
 			end
 		end
 	end
-	return entry.prompt and entry.prompt.Enabled == true
+	return entry.prompt.Enabled == true
+end
+
+local function triggerChestPrompt(prompt)
+	if not prompt or not prompt.Parent then return end
+	local oldMaxDist = prompt.MaxActivationDistance
+	local oldEnabled = prompt.Enabled
+	prompt.MaxActivationDistance = math.max(oldMaxDist, 50)
+	prompt.Enabled = true
+
+	if fireproximityprompt then
+		fireproximityprompt(prompt)
+	else
+		prompt:InputHoldBegin()
+		task.wait((prompt.HoldDuration or 0) + 0.08)
+		prompt:InputHoldEnd()
+	end
+
+	task.wait(0.08)
+	if prompt and prompt.Parent then
+		prompt.MaxActivationDistance = oldMaxDist
+		prompt.Enabled = oldEnabled
+	end
 end
 
 -- Agad-agad na pupunta at bubuksan ang chest ng kakapatay na boss
@@ -2364,72 +2296,60 @@ tabs.boss.Winter.collectBossChestImmediately = function(bossId)
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not root then return end
 
-	local prompts = tabs.boss.Winter.refreshChestPrompts(false)
-	if #prompts == 0 then
-		prompts = tabs.boss.Winter.refreshChestPrompts(true)
-	end
-
 	local targetKeywords = tabs.boss.Winter.Data.BossChestKeywords[bossId]
 	if not targetKeywords then return end
 
-	local targetEntry = nil
-	for _, entry in ipairs(prompts) do
-		if entry.prompt and entry.prompt.Parent and entry.part and entry.part.Parent then
-			for _, kw in ipairs(targetKeywords) do
-				if string.find(entry.combined, kw, 1, true) then
-					targetEntry = entry
-					break
+	local function findMatchingChest(prompts)
+		for _, entry in ipairs(prompts) do
+			if entry.prompt and entry.prompt.Parent and entry.part and entry.part.Parent then
+				for _, kw in ipairs(targetKeywords) do
+					if string.find(entry.combined, kw, 1, true) then
+						return entry
+					end
 				end
 			end
-			if targetEntry then break end
 		end
+		return nil
 	end
 
+	local prompts = tabs.boss.Winter.refreshChestPrompts(false)
+	local targetEntry = findMatchingChest(prompts)
+	if not targetEntry then
+		prompts = tabs.boss.Winter.refreshChestPrompts(true)
+		targetEntry = findMatchingChest(prompts)
+	end
 	if not targetEntry then return end
 
 	local prompt = targetEntry.prompt
 	local part = targetEntry.part
-	local chestLabel = prompt.ObjectText ~= "" and prompt.ObjectText
+	local chestLabel = (prompt.ObjectText ~= "" and prompt.ObjectText)
 		or (targetEntry.model and targetEntry.model.Name)
 		or "Boss Chest"
 
-	tabs.boss.Winter.StatusLabel.Text = "Status: Collecting " .. chestLabel
+	tabs.boss.Winter.Data.Phase = "CollectingChest"
+	tabs.boss.Winter.StatusLabel.Text = "Status: Claiming " .. chestLabel
 
+	-- Teleport agad sa harap ng chest
 	local standCFrame = part.CFrame * CFrame.new(0, 2, -5)
-	pcall(function()
-		root.CFrame = standCFrame
-		root.AssemblyLinearVelocity = Vector3.zero
-	end)
+	tabs.boss.Winter.teleportToCFrame(standCFrame)
 
+	-- Double-check hanggang 1.5s para mag-sync ang reward/prompt state
 	local deadline = tick() + 1.5
 	while tick() < deadline and tabs.boss.Winter.Data.Running do
+		tabs.boss.Winter.teleportToCFrame(standCFrame)
 		if isChestReady(targetEntry) then
 			break
 		end
 		task.wait(0.05)
 	end
 
+	-- Subukang i-claim nang hanggang 3 beses kung hindi pa nag-disable/nag-claim
 	for _ = 1, 3 do
 		if not prompt or not prompt.Parent or not tabs.boss.Winter.Data.Running then break end
-		pcall(function()
-			root.CFrame = standCFrame
-			root.AssemblyLinearVelocity = Vector3.zero
-		end)
-
-		if fireproximityprompt then
-			pcall(function()
-				fireproximityprompt(prompt)
-			end)
-		else
-			pcall(function()
-				prompt:InputHoldBegin()
-				task.wait((prompt.HoldDuration or 0) + 0.08)
-				prompt:InputHoldEnd()
-			end)
-		end
-
-		task.wait(0.15)
-		if not isChestReady(targetEntry) then
+		tabs.boss.Winter.teleportToCFrame(standCFrame)
+		triggerChestPrompt(prompt)
+		task.wait(0.12)
+		if not prompt.Enabled or not isChestReady(targetEntry) then
 			break
 		end
 	end
@@ -2440,12 +2360,18 @@ task.spawn(function()
 	while true do
 		if tabs.boss.Winter.Data.Running then
 			local model = tabs.boss.Winter.Data.Target
-			if tabs.boss.Winter.isBossAlive(model) then
+			if model and model.Parent then
 				local hp = tabs.boss.Winter.getBossHealth(nil, model)
-				local maxHp = tabs.boss.Winter.getBossMaxHealth(nil, model)
-				tabs.boss.Winter.BossLabel.Text = tabs.boss.Winter.BossLabelPrefix .. tabs.boss.Winter.getBossDisplayName(model)
-				tabs.boss.Winter.HealthLabel.Text = "Health: " .. safeFormatStat(hp) .. " / " .. safeFormatStat(maxHp)
-				tabs.boss.Winter.NextBossLabel.Text = "Next Boss: Current boss active"
+				if hp > 0 then
+					tabs.boss.Winter.BossLabel.Text = tabs.boss.Winter.BossLabelPrefix .. tabs.boss.Winter.getBossDisplayName(model)
+					tabs.boss.Winter.HealthLabel.Text = "Health: " .. safeFormatStat(hp)
+						.. " / " .. safeFormatStat(tabs.boss.Winter.getBossMaxHealth(nil, model))
+					tabs.boss.Winter.NextBossLabel.Text = "Next Boss: Current boss active"
+				else
+					tabs.boss.Winter.BossLabel.Text = tabs.boss.Winter.BossLabelPrefix .. "None"
+					tabs.boss.Winter.HealthLabel.Text = "Health: 0 / 0"
+					tabs.boss.Winter.NextBossLabel.Text = "Next Boss: Waiting for spawn"
+				end
 			else
 				tabs.boss.Winter.BossLabel.Text = tabs.boss.Winter.BossLabelPrefix .. "None"
 				tabs.boss.Winter.HealthLabel.Text = "Health: 0 / 0"
@@ -2464,7 +2390,7 @@ if tabs.boss.Winter.CollectChestSwitch and tabs.boss.Winter.CollectChestSwitch.S
 	tabs.boss.Winter.CollectChestSwitch:Set(true)
 end
 
--- Main Combined Switch: Kill Boss -> Collect Chest Immediately -> Kill Next Boss
+-- Main Combined Switch: Instant Teleport -> Kill Boss -> Claim/Collect Chest Immediately -> Kill Next Boss
 tabs.boss.Winter.AutoFarmSwitch = tabs.boss:AddSwitch("Auto Farm Bosses", function(state)
 	if state and tabs.boss.Data and tabs.boss.Data.Running and tabs.boss.AutoFarmSwitch then
 		tabs.boss.AutoFarmSwitch:Set(false)
@@ -2479,94 +2405,88 @@ tabs.boss.Winter.AutoFarmSwitch = tabs.boss:AddSwitch("Auto Farm Bosses", functi
 		tabs.boss.Winter.Data.TargetBossId = nil
 		tabs.boss.Winter.Data.Phase = "Waiting"
 		tabs.boss.Winter.StatusLabel.Text = "Status: Disabled"
-		if tabs.boss.resumeTraining then
-			pcall(tabs.boss.resumeTraining)
-		end
+		if tabs.boss.resumeTraining then tabs.boss.resumeTraining() end
 		return
 	end
 
 	local currentGen = tabs.boss.Winter.Data.Generation
-	tabs.boss.Winter.StatusLabel.Text = "Status: Searching..."
-	tabs.boss.Winter.refreshChestPrompts(true)
+	tabs.boss.Winter.StatusLabel.Text = "Status: Teleporting..."
+
+	-- Agad na i-teleport sa unang active selected boss pagkapindot ng switch
+	local firstModel, firstHp, firstMaxHp, firstHitbox = tabs.boss.Winter.findActiveBoss(true)
+	if firstModel and firstHitbox then
+		tabs.boss.Winter.Data.Target = firstModel
+		tabs.boss.Winter.Data.TargetBossId = tabs.boss.Winter.resolveBossId(firstModel)
+		tabs.boss.Winter.Data.Phase = "Fighting"
+		tabs.boss.Winter.teleportToCFrame(firstHitbox.CFrame * CFrame.new(0, 0, -math.max(10, tabs.boss.Winter.Data.PunchBehindDistance or 15)))
+		tabs.boss.Winter.StatusLabel.Text = "Status: Fighting " .. tabs.boss.Winter.getBossDisplayName(firstModel)
+	else
+		tabs.boss.Winter.StatusLabel.Text = "Status: Searching..."
+	end
+
+	-- I-refresh ang chest prompts sa background para hindi maantala ang unang teleport
+	task.spawn(function()
+		tabs.boss.Winter.refreshChestPrompts(true)
+	end)
 
 	task.spawn(function()
 		local wasFighting = false
 		while tabs.boss.Winter.Data.Running and tabs.boss.Winter.Data.Generation == currentGen do
 			local ok, err = pcall(function()
-				-- 1. Check kung patay na o nawala na ang kasalukuyang target boss
+				-- 1. Check kung namatay na ang kasalukuyang target boss -> CLAIM & COLLECT CHEST IMMEDIATELY
 				local currentTarget = tabs.boss.Winter.Data.Target
-				if currentTarget and not tabs.boss.Winter.isBossAlive(currentTarget) then
-					local killedBossId = tabs.boss.Winter.Data.TargetBossId or tabs.boss.Winter.resolveBossId(currentTarget)
-					tabs.boss.Winter.Data.Target = nil
-					tabs.boss.Winter.Data.TargetBossId = nil
-					tabs.boss.Winter.Data.AttackSequence = nil
+				if currentTarget then
+					local isDead = (not currentTarget.Parent)
+						or (not currentTarget:IsDescendantOf(workspace))
+						or (tabs.boss.Winter.getBossHealth(nil, currentTarget) <= 0)
 
-					if tabs.boss.Winter.Data.AutoCollectChest and killedBossId then
-						tabs.boss.Winter.collectBossChestImmediately(killedBossId)
-					end
-				end
+					if isDead then
+						local killedBossId = tabs.boss.Winter.Data.TargetBossId or tabs.boss.Winter.resolveBossId(currentTarget)
+						tabs.boss.Winter.Data.Target = nil
+						tabs.boss.Winter.Data.TargetBossId = nil
 
-				-- 2. Hanapin ang active boss (i-reset kung ang naka-lock na target ay hindi na buhay)
-				local model, health, maxHealth, hitbox = tabs.boss.Winter.findActiveBoss(true)
-				if not model and tabs.boss.Winter.Data.Target then
-					tabs.boss.Winter.Data.Target = nil
-					tabs.boss.Winter.Data.TargetBossId = nil
-					model, health, maxHealth, hitbox = tabs.boss.Winter.findActiveBoss(true)
-				end
-
-				if model and hitbox then
-					if wasFighting and tabs.boss.needsRetraining then
-						local needsRetrainOk, needsRetrainVal = pcall(tabs.boss.needsRetraining, tabs.boss.Winter)
-						if needsRetrainOk and needsRetrainVal then
-							wasFighting = false
+						if tabs.boss.Winter.Data.AutoCollectChest and killedBossId then
+							tabs.boss.Winter.collectBossChestImmediately(killedBossId)
 						end
 					end
+				end
 
+				-- 2. Pagkatapos makuha ang chest, diretso agad sa next boss
+				local model, health, maxHealth, hitbox = tabs.boss.Winter.findActiveBoss(true)
+				if model and hitbox then
+					if wasFighting and tabs.boss.needsRetraining and tabs.boss.needsRetraining(tabs.boss.Winter) then
+						wasFighting = false
+					end
 					if not wasFighting then
-						if tabs.boss.prepareForBoss then
-							local prepOk, canProceed = pcall(tabs.boss.prepareForBoss, tabs.boss.Winter)
-							if not prepOk then
-								warn("[BossFarm] prepareForBoss error:", canProceed)
-							elseif canProceed == false then
-								tabs.boss.Winter.StatusLabel.Text = "Status: Preparing..."
-								return
-							end
+						if tabs.boss.prepareForBoss and not tabs.boss.prepareForBoss(tabs.boss.Winter) then
+							return
 						end
 						wasFighting = true
-						if tabs.boss.pauseTraining then
-							pcall(tabs.boss.pauseTraining)
-						end
+						if tabs.boss.pauseTraining then tabs.boss.pauseTraining() end
 					end
 
 					if not tabs.boss.Winter.Data.Running or tabs.boss.Winter.Data.Generation ~= currentGen then
 						return
 					end
+					if tabs.boss.needsRetraining and tabs.boss.needsRetraining(tabs.boss.Winter) then
+						return
+					end
 
-					if tabs.boss.Winter.Data.Target ~= model then
+					local isNewTarget = (tabs.boss.Winter.Data.Target ~= model)
+					if isNewTarget then
 						tabs.boss.Winter.Data.Target = model
 						tabs.boss.Winter.Data.TargetBossId = tabs.boss.Winter.resolveBossId(model)
 						tabs.boss.Winter.Data.AttackSequence = nil
 						tabs.boss.Winter.Data.EvadeUntil = 0
 						tabs.boss.Winter.Data.DodgeStomps = false
+						tabs.boss.Winter.teleportToCFrame(hitbox.CFrame * CFrame.new(0, 0, -15))
 					end
 
 					tabs.boss.Winter.Data.Phase = "Fighting"
 					local hum = lp.player.Character and lp.player.Character:FindFirstChildOfClass("Humanoid")
 					if hum and hum.Health > 0 then
 						tabs.boss.Winter.StatusLabel.Text = "Status: Fighting " .. tabs.boss.Winter.getBossDisplayName(model)
-
-						if typeof(tabs.boss.attack) == "function" then
-							local atkOk, atkErr = pcall(tabs.boss.attack, tabs.boss.Winter, model, health, maxHealth, hitbox)
-							if not atkOk then
-								warn("[BossFarm] tabs.boss.attack error:", atkErr)
-							end
-						else
-							-- Fallback position kung wala o na-break ang tabs.boss.attack
-							local root = lp.player.Character:FindFirstChild("HumanoidRootPart")
-							if root then
-								root.CFrame = hitbox.CFrame * CFrame.new(0, 0, 8)
-							end
-						end
+						tabs.boss.attack(tabs.boss.Winter, model, health, maxHealth, hitbox)
 					else
 						tabs.boss.Winter.StatusLabel.Text = "Status: Waiting for Respawn"
 					end
@@ -2577,13 +2497,9 @@ tabs.boss.Winter.AutoFarmSwitch = tabs.boss:AddSwitch("Auto Farm Bosses", functi
 
 					if tabs.boss.Winter.Data.Preparation then
 						tabs.boss.Winter.Data.Preparation = nil
-						if tabs.boss.resumeTraining then
-							pcall(tabs.boss.resumeTraining)
-						end
+						if tabs.boss.resumeTraining then tabs.boss.resumeTraining() end
 					elseif wasFighting then
-						if tabs.boss.resumeTraining then
-							pcall(tabs.boss.resumeTraining)
-						end
+						if tabs.boss.resumeTraining then tabs.boss.resumeTraining() end
 					end
 					wasFighting = false
 					tabs.boss.Winter.StatusLabel.Text = "Status: Waiting for Boss"
@@ -2595,7 +2511,7 @@ tabs.boss.Winter.AutoFarmSwitch = tabs.boss:AddSwitch("Auto Farm Bosses", functi
 				tabs.boss.Winter.StatusLabel.Text = "Status: Error (check F9 console)"
 			end
 
-			task.wait(tabs.boss.Winter.Data.Target and 0.05 or 0.2)
+			task.wait(tabs.boss.Winter.Data.Target and 0.03 or 0.15)
 		end
 	end)
 end)
