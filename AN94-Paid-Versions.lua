@@ -2202,42 +2202,72 @@ tabs.boss.Winter.findActiveBoss = function(selectedOnly)
 	return bestModel, bestHealth, bestMaxHealth, bestHitbox
 end
 
--- I-scan at i-cache ang 5 boss reward chests/crates/vaults
+-- I-scan at i-cache ang mga boss reward chests/crates/vaults (ProximityPrompt at ClickDetector)
 tabs.boss.Winter.refreshChestPrompts = function(force)
 	local now = tick()
-	if not force and #tabs.boss.Winter.Data.CachedPrompts > 0 and (now - tabs.boss.Winter.Data.LastPromptScan) < 20 then
+	if not force and #tabs.boss.Winter.Data.CachedPrompts > 0 and (now - tabs.boss.Winter.Data.LastPromptScan) < 8 then
 		return tabs.boss.Winter.Data.CachedPrompts
 	end
 
 	tabs.boss.Winter.Data.LastPromptScan = now
 	local list = {}
+	local seenKey = {}
+
+	local function addEntry(promptObj, clickObj, partObj, modelObj)
+		if not partObj or not partObj:IsA("BasePart") then return end
+		local key = tostring(promptObj or clickObj) .. "_" .. tostring(partObj:GetDebugId())
+		if seenKey[key] then return end
+		seenKey[key] = true
+
+		local objText = promptObj and string.lower(promptObj.ObjectText or "") or ""
+		local actionText = promptObj and string.lower(promptObj.ActionText or "") or ""
+		local promptName = promptObj and string.lower(promptObj.Name or "") or ""
+		local parent = (promptObj and promptObj.Parent) or (clickObj and clickObj.Parent) or partObj.Parent
+		local parentName = parent and string.lower(parent.Name) or ""
+		local modelName = modelObj and string.lower(modelObj.Name) or ""
+		local partName = string.lower(partObj.Name or "")
+
+		local guiTexts = {}
+		local searchRoot = modelObj or parent
+		if searchRoot then
+			for _, g in ipairs(searchRoot:GetDescendants()) do
+				if g:IsA("TextLabel") and g.Text and g.Text ~= "" then
+					table.insert(guiTexts, string.lower(g.Text))
+				end
+			end
+		end
+
+		local combined = table.concat({
+			objText, actionText, promptName, parentName, modelName, partName, table.concat(guiTexts, " ")
+		}, " ")
+
+		for _, kw in ipairs(tabs.boss.Winter.Data.AllChestKeywords) do
+			if string.find(combined, kw, 1, true) then
+				table.insert(list, {
+					prompt = promptObj,
+					clickDetector = clickObj,
+					part = partObj,
+					model = modelObj,
+					combined = combined
+				})
+				break
+			end
+		end
+	end
 
 	for _, descendant in ipairs(workspace:GetDescendants()) do
 		if descendant:IsA("ProximityPrompt") then
-			local objText = string.lower(descendant.ObjectText or "")
-			local actionText = string.lower(descendant.ActionText or "")
-			local parentName = descendant.Parent and string.lower(descendant.Parent.Name) or ""
 			local model = descendant:FindFirstAncestorOfClass("Model")
-			local modelName = model and string.lower(model.Name) or ""
-			local combined = objText .. " " .. actionText .. " " .. parentName .. " " .. modelName
-
-			for _, kw in ipairs(tabs.boss.Winter.Data.AllChestKeywords) do
-				if string.find(combined, kw, 1, true) then
-					local part = (descendant.Parent and descendant.Parent:IsA("BasePart") and descendant.Parent)
-						or descendant:FindFirstAncestorWhichIsA("BasePart")
-						or (model and (model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)))
-
-					if part then
-						table.insert(list, {
-							prompt = descendant,
-							part = part,
-							model = model,
-							combined = combined
-						})
-					end
-					break
-				end
-			end
+			local part = (descendant.Parent and descendant.Parent:IsA("BasePart") and descendant.Parent)
+				or descendant:FindFirstAncestorWhichIsA("BasePart")
+				or (model and (model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)))
+			addEntry(descendant, nil, part, model)
+		elseif descendant:IsA("ClickDetector") then
+			local model = descendant:FindFirstAncestorOfClass("Model")
+			local part = (descendant.Parent and descendant.Parent:IsA("BasePart") and descendant.Parent)
+				or descendant:FindFirstAncestorWhichIsA("BasePart")
+				or (model and (model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)))
+			addEntry(nil, descendant, part, model)
 		end
 	end
 
@@ -2246,45 +2276,71 @@ tabs.boss.Winter.refreshChestPrompts = function(force)
 end
 
 local function isChestReady(entry)
-	if not entry or not entry.prompt or not entry.prompt.Parent then
-		return false
-	end
+	if not entry then return false end
+	local prompt = entry.prompt
 	local searchRoot = entry.model or (entry.part and entry.part.Parent)
+
 	if searchRoot then
 		for _, gui in ipairs(searchRoot:GetDescendants()) do
-			if gui:IsA("TextLabel") and gui.Text then
+			if gui:IsA("TextLabel") and gui.Text and gui.Text ~= "" then
 				local txt = string.lower(gui.Text)
-				if string.find(txt, "cooldown", 1, true) or string.find(txt, "claimed", 1, true) then
+				if string.find(txt, "cooldown", 1, true)
+					or string.find(txt, "claimed", 1, true)
+					or string.find(txt, "0/1", 1, true) then
 					return false
 				end
-				if string.find(txt, "ready to open", 1, true) or string.find(txt, "claim", 1, true) then
+				if string.find(txt, "ready", 1, true)
+					or string.find(txt, "open", 1, true)
+					or string.find(txt, "claim", 1, true)
+					or string.find(txt, "reward", 1, true) then
 					return true
 				end
 			end
 		end
 	end
-	return entry.prompt.Enabled == true
+
+	if prompt and prompt.Parent then
+		return prompt.Enabled == true
+	end
+	return entry.clickDetector ~= nil
 end
 
-local function triggerChestPrompt(prompt)
-	if not prompt or not prompt.Parent then return end
-	local oldMaxDist = prompt.MaxActivationDistance
-	local oldEnabled = prompt.Enabled
-	prompt.MaxActivationDistance = math.max(oldMaxDist, 50)
-	prompt.Enabled = true
+local function triggerChestEntry(entry)
+	if not entry then return end
 
-	if fireproximityprompt then
-		fireproximityprompt(prompt)
-	else
-		prompt:InputHoldBegin()
-		task.wait((prompt.HoldDuration or 0) + 0.08)
-		prompt:InputHoldEnd()
+	local prompt = entry.prompt
+	if prompt and prompt.Parent then
+		local oldMaxDist = prompt.MaxActivationDistance
+		local oldEnabled = prompt.Enabled
+		local oldHold = prompt.HoldDuration
+
+		prompt.MaxActivationDistance = math.max(oldMaxDist, 60)
+		prompt.Enabled = true
+		prompt.HoldDuration = 0
+
+		if typeof(fireproximityprompt) == "function" then
+			pcall(fireproximityprompt, prompt)
+		else
+			pcall(function()
+				prompt:InputHoldBegin()
+				task.wait(0.06)
+				prompt:InputHoldEnd()
+			end)
+		end
+
+		task.wait(0.08)
+		if prompt and prompt.Parent then
+			prompt.MaxActivationDistance = oldMaxDist
+			prompt.Enabled = oldEnabled
+			prompt.HoldDuration = oldHold
+		end
 	end
 
-	task.wait(0.08)
-	if prompt and prompt.Parent then
-		prompt.MaxActivationDistance = oldMaxDist
-		prompt.Enabled = oldEnabled
+	local click = entry.clickDetector
+	if click and click.Parent then
+		if typeof(fireclickdetector) == "function" then
+			pcall(fireclickdetector, click)
+		end
 	end
 end
 
@@ -2299,58 +2355,67 @@ tabs.boss.Winter.collectBossChestImmediately = function(bossId)
 	local targetKeywords = tabs.boss.Winter.Data.BossChestKeywords[bossId]
 	if not targetKeywords then return end
 
-	local function findMatchingChest(prompts)
+	local function getMatchingChests(prompts)
+		local matches = {}
 		for _, entry in ipairs(prompts) do
-			if entry.prompt and entry.prompt.Parent and entry.part and entry.part.Parent then
+			if entry.part and entry.part.Parent then
 				for _, kw in ipairs(targetKeywords) do
 					if string.find(entry.combined, kw, 1, true) then
-						return entry
+						table.insert(matches, entry)
+						break
 					end
 				end
 			end
 		end
-		return nil
+		return matches
 	end
 
-	local prompts = tabs.boss.Winter.refreshChestPrompts(false)
-	local targetEntry = findMatchingChest(prompts)
-	if not targetEntry then
-		prompts = tabs.boss.Winter.refreshChestPrompts(true)
-		targetEntry = findMatchingChest(prompts)
+	local prompts = tabs.boss.Winter.refreshChestPrompts(true)
+	local matches = getMatchingChests(prompts)
+
+	if #matches == 0 then
+		warn("[WinterChest] Walang nakitang chest para sa:", bossId)
+		return
 	end
-	if not targetEntry then return end
 
-	local prompt = targetEntry.prompt
-	local part = targetEntry.part
-	local chestLabel = (prompt.ObjectText ~= "" and prompt.ObjectText)
-		or (targetEntry.model and targetEntry.model.Name)
-		or "Boss Chest"
+	for _, entry in ipairs(matches) do
+		if not tabs.boss.Winter.Data.Running then break end
 
-	tabs.boss.Winter.Data.Phase = "CollectingChest"
-	tabs.boss.Winter.StatusLabel.Text = "Status: Claiming " .. chestLabel
+		local part = entry.part
+		local chestLabel = (entry.prompt and entry.prompt.ObjectText ~= "" and entry.prompt.ObjectText)
+			or (entry.model and entry.model.Name)
+			or tostring(bossId)
 
-	-- Teleport agad sa harap ng chest
-	local standCFrame = part.CFrame * CFrame.new(0, 2, -5)
-	tabs.boss.Winter.teleportToCFrame(standCFrame)
+		tabs.boss.Winter.Data.Phase = "CollectingChest"
+		tabs.boss.Winter.StatusLabel.Text = "Status: Claiming " .. chestLabel
 
-	-- Double-check hanggang 1.5s para mag-sync ang reward/prompt state
-	local deadline = tick() + 1.5
-	while tick() < deadline and tabs.boss.Winter.Data.Running do
-		tabs.boss.Winter.teleportToCFrame(standCFrame)
-		if isChestReady(targetEntry) then
-			break
+		local offsets = {
+			CFrame.new(0, 1.5, -2),
+			CFrame.new(0, 1.5, 2),
+			CFrame.new(-2, 1.5, 0),
+			CFrame.new(2, 1.5, 0),
+			CFrame.new(0, 3, 0),
+		}
+
+		local waitUntil = tick() + 3.0
+		while tick() < waitUntil and tabs.boss.Winter.Data.Running do
+			tabs.boss.Winter.teleportToCFrame(part.CFrame * offsets[1])
+			if isChestReady(entry) then
+				break
+			end
+			task.wait(0.1)
 		end
-		task.wait(0.05)
-	end
 
-	-- Subukang i-claim nang hanggang 3 beses kung hindi pa nag-disable/nag-claim
-	for _ = 1, 3 do
-		if not prompt or not prompt.Parent or not tabs.boss.Winter.Data.Running then break end
-		tabs.boss.Winter.teleportToCFrame(standCFrame)
-		triggerChestPrompt(prompt)
-		task.wait(0.12)
-		if not prompt.Enabled or not isChestReady(targetEntry) then
-			break
+		for attempt = 1, 6 do
+			if not tabs.boss.Winter.Data.Running or not part or not part.Parent then break end
+			local offset = offsets[((attempt - 1) % #offsets) + 1]
+			tabs.boss.Winter.teleportToCFrame(part.CFrame * offset)
+			triggerChestEntry(entry)
+			task.wait(0.12)
+
+			if entry.prompt and entry.prompt.Parent and not entry.prompt.Enabled and not isChestReady(entry) then
+				break
+			end
 		end
 	end
 end
@@ -2424,26 +2489,31 @@ tabs.boss.Winter.AutoFarmSwitch = tabs.boss:AddSwitch("Auto Farm Bosses", functi
 		tabs.boss.Winter.StatusLabel.Text = "Status: Searching..."
 	end
 
-	-- I-refresh ang chest prompts sa background para hindi maantala ang unang teleport
 	task.spawn(function()
 		tabs.boss.Winter.refreshChestPrompts(true)
 	end)
 
 	task.spawn(function()
 		local wasFighting = false
+		local lastTrackedBossId = tabs.boss.Winter.Data.TargetBossId
+
 		while tabs.boss.Winter.Data.Running and tabs.boss.Winter.Data.Generation == currentGen do
 			local ok, err = pcall(function()
-				-- 1. Check kung namatay na ang kasalukuyang target boss -> CLAIM & COLLECT CHEST IMMEDIATELY
 				local currentTarget = tabs.boss.Winter.Data.Target
 				if currentTarget then
+					local hpNow = tabs.boss.Winter.getBossHealth(nil, currentTarget)
 					local isDead = (not currentTarget.Parent)
 						or (not currentTarget:IsDescendantOf(workspace))
-						or (tabs.boss.Winter.getBossHealth(nil, currentTarget) <= 0)
+						or (hpNow <= 0)
 
 					if isDead then
-						local killedBossId = tabs.boss.Winter.Data.TargetBossId or tabs.boss.Winter.resolveBossId(currentTarget)
+						local killedBossId = tabs.boss.Winter.Data.TargetBossId
+							or lastTrackedBossId
+							or tabs.boss.Winter.resolveBossId(currentTarget)
+
 						tabs.boss.Winter.Data.Target = nil
 						tabs.boss.Winter.Data.TargetBossId = nil
+						lastTrackedBossId = nil
 
 						if tabs.boss.Winter.Data.AutoCollectChest and killedBossId then
 							tabs.boss.Winter.collectBossChestImmediately(killedBossId)
@@ -2451,9 +2521,10 @@ tabs.boss.Winter.AutoFarmSwitch = tabs.boss:AddSwitch("Auto Farm Bosses", functi
 					end
 				end
 
-				-- 2. Pagkatapos makuha ang chest, diretso agad sa next boss
+				-- Diretso agad sa susunod na boss pagkatapos ma-claim ang chest
 				local model, health, maxHealth, hitbox = tabs.boss.Winter.findActiveBoss(true)
 				if model and hitbox then
+					local resolvedId = tabs.boss.Winter.resolveBossId(model)
 					if wasFighting and tabs.boss.needsRetraining and tabs.boss.needsRetraining(tabs.boss.Winter) then
 						wasFighting = false
 					end
@@ -2472,14 +2543,16 @@ tabs.boss.Winter.AutoFarmSwitch = tabs.boss:AddSwitch("Auto Farm Bosses", functi
 						return
 					end
 
-					local isNewTarget = (tabs.boss.Winter.Data.Target ~= model)
-					if isNewTarget then
+					if tabs.boss.Winter.Data.Target ~= model then
 						tabs.boss.Winter.Data.Target = model
-						tabs.boss.Winter.Data.TargetBossId = tabs.boss.Winter.resolveBossId(model)
+						tabs.boss.Winter.Data.TargetBossId = resolvedId
+						lastTrackedBossId = resolvedId
 						tabs.boss.Winter.Data.AttackSequence = nil
 						tabs.boss.Winter.Data.EvadeUntil = 0
 						tabs.boss.Winter.Data.DodgeStomps = false
 						tabs.boss.Winter.teleportToCFrame(hitbox.CFrame * CFrame.new(0, 0, -15))
+					elseif resolvedId then
+						lastTrackedBossId = resolvedId
 					end
 
 					tabs.boss.Winter.Data.Phase = "Fighting"
